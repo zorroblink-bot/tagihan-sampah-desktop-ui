@@ -1,0 +1,71 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Enable Windows desktop
+        run: flutter config --enable-windows-desktop
+
+      - name: Create Windows platform files
+        run: flutter create --platforms=windows .
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Fix const_with_non_const on flagged lines
+        shell: pwsh
+        run: |
+          $lines = @(1810, 1881, 1889, 2681, 2717, 2758, 2794, 2837, 2857)
+          $path = 'lib/main.dart'
+          $content = Get-Content -Path $path -Raw
+          $split = $content -split "`r?`n"
+          foreach ($n in $lines) {
+            $idx = $n - 1
+            if ($idx -ge 0 -and $idx -lt $split.Count) {
+              $split[$idx] = [regex]::Replace($split[$idx], '\bconst\s+', '')
+            }
+          }
+          Set-Content -Path $path -Value ($split -join "`n") -NoNewline
+
+      - name: Auto-fix prefer_const_constructors
+        run: dart fix --apply --code=prefer_const_constructors
+        
+      - name: Commit auto-fixes
+        shell: bash
+        run: |
+          if ! git diff --quiet -- lib/main.dart; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add lib/main.dart
+            git commit -m "Auto-fix const issues in lib/main.dart"
+            git push
+          fi
+
+      - name: Analyze Dart code
+        run: flutter analyze
+
+      - name: Build Windows Release EXE
+        run: flutter build windows --release
+
+      - name: Upload EXE Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tagihan-sampah-windows-exe
+          path: build/windows/x64/runner/Release/
